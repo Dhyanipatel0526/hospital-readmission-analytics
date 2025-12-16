@@ -1,0 +1,163 @@
+---
+title: "Hospital Readmission Analytics in R"
+author: "Dhyani Snehal Patel"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+source("../R/utils.R")
+load_or_install(c("tidyverse", "caret", "randomForest", "pROC"))
+```
+
+# Introduction
+
+In this report, we analyze a synthetic hospital dataset to understand the
+factors associated with **30-day readmissions** and build predictive models
+(Logistic Regression and Random Forest) to classify patients at risk of
+readmission.
+
+This project is part of **CS 696 – Special Topics in Computer Science
+(Applications in Analytics Using R)**.
+
+# Data Loading
+
+```{r}
+df <- readr::read_csv("../data/hospital_readmissions_sample.csv", show_col_types = FALSE)
+
+df <- df %>%
+  mutate(
+    gender = factor(gender),
+    diagnosis_group = factor(diagnosis_group),
+    discharge_disposition = factor(discharge_disposition),
+    emergency_admission = factor(emergency_admission),
+    readmitted_30d = factor(readmitted_30d, levels = c(0, 1), labels = c("No", "Yes"))
+  )
+
+glimpse(df)
+```
+
+# Exploratory Data Analysis
+
+## Outcome distribution
+
+```{r}
+df %>%
+  count(readmitted_30d) %>%
+  mutate(prop = n / sum(n))
+```
+
+## Age distribution by readmission status
+
+```{r}
+ggplot(df, aes(x = age, fill = readmitted_30d)) +
+  geom_histogram(bins = 20, position = "identity", alpha = 0.6) +
+  labs(
+    title = "Age distribution by 30-day readmission status",
+    x = "Age (years)",
+    fill = "Readmitted 30d"
+  ) +
+  theme_minimal()
+```
+
+## Length of stay vs. readmission
+
+```{r}
+ggplot(df, aes(x = readmitted_30d, y = length_of_stay, fill = readmitted_30d)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(
+    title = "Length of stay by readmission status",
+    x = "Readmitted within 30 days",
+    y = "Length of stay (days)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+# Modeling
+
+Here we fit Logistic Regression and Random Forest models using the same set
+of predictors.
+
+```{r}
+set.seed(42)
+train_idx <- caret::createDataPartition(df$readmitted_30d, p = 0.7, list = FALSE)
+train_df <- df[train_idx, ]
+test_df  <- df[-train_idx, ]
+
+formula <- readmitted_30d ~ age + gender + length_of_stay +
+  num_prev_admissions + chronic_conditions + emergency_admission +
+  diagnosis_group + lab_risk_score + discharge_disposition
+```
+
+## Logistic Regression
+
+```{r}
+logit_model <- glm(formula, data = train_df, family = binomial)
+summary(logit_model)
+```
+
+```{r}
+logit_probs <- predict(logit_model, newdata = test_df, type = "response")
+logit_pred  <- ifelse(logit_probs > 0.5, "Yes", "No") %>% factor(levels = c("No", "Yes"))
+
+caret::confusionMatrix(logit_pred, test_df$readmitted_30d)
+```
+
+## Random Forest (caret)
+
+```{r}
+ctrl <- caret::trainControl(
+  method = "repeatedcv",
+  number = 5,
+  repeats = 1,
+  classProbs = TRUE,
+  summaryFunction = caret::twoClassSummary
+)
+
+set.seed(42)
+rf_model <- caret::train(
+  formula,
+  data = train_df,
+  method = "rf",
+  metric = "ROC",
+  trControl = ctrl
+)
+
+rf_model
+```
+
+```{r}
+rf_probs <- predict(rf_model, newdata = test_df, type = "prob")[, "Yes"]
+rf_pred  <- predict(rf_model, newdata = test_df)
+
+caret::confusionMatrix(rf_pred, test_df$readmitted_30d)
+```
+
+## ROC & AUC
+
+```{r}
+roc_obj <- pROC::roc(
+  response = test_df$readmitted_30d,
+  predictor = rf_probs,
+  levels = c("No", "Yes")
+)
+
+pROC::auc(roc_obj)
+plot(roc_obj, col = "blue", lwd = 2, main = "ROC Curve - Random Forest")
+abline(a = 0, b = 1, lty = 2, col = "gray")
+```
+
+# Conclusion
+
+Summarize key findings:
+
+- Which variables are most associated with readmission?
+- Which model performs better (Logistic vs Random Forest)?
+- How might a hospital use this model in practice?
+
+You can customize this section with your own interpretation and results.
